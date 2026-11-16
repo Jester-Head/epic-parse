@@ -539,20 +539,24 @@ CREATE INDEX IF NOT EXISTS character_weekly_runs_season ON character_weekly_runs
 -- Raider.IO lists at most 10 runs a week, so 10 means "10 or more". NULL = not requested.
 ALTER TABLE character_snapshots ADD COLUMN IF NOT EXISTS prev_week_runs int;
 
--- One row per item per auction house snapshot. Prices are copper per unit.
+-- One row per item variant per auction house snapshot. Prices are copper per unit.
 CREATE TABLE IF NOT EXISTS auction_prices (
-    namespace       text,
-    connected_realm int,                  -- 0 = region-wide: commodities, or a Forever auction house
-    house           int,                  -- 0 = the only auction house. Classic Era: 2 Alliance, 6 Horde, 7 Blackwater. Forever: 110-125
-    snapshot_at     timestamptz,
-    item_id         int,
-    pet_species     int,                  -- 0 = not a battle pet
+    namespace       text NOT NULL,
+    connected_realm int NOT NULL,         -- 0 = region-wide: commodities, or a Forever auction house
+    house           int NOT NULL,         -- 0 = the only auction house. Classic Era: 2 Alliance, 6 Horde, 7 Blackwater. Forever: 110-125
+    snapshot_at     timestamptz NOT NULL,
+    item_id         int NOT NULL,
+    pet_species     int NOT NULL,         -- 0 = not a battle pet
+    bonus_lists     int[],                -- sorted. '{}' = none. NULL = older rows that merged every variant
     auctions        int,
     quantity        bigint,
     min_price       bigint,               -- NULL = only bids, no buyout
-    median_price    bigint,
-    PRIMARY KEY (namespace, connected_realm, house, snapshot_at, item_id, pet_species)
+    median_price    bigint
 );
+ALTER TABLE auction_prices ADD COLUMN IF NOT EXISTS bonus_lists int[];
+ALTER TABLE auction_prices DROP CONSTRAINT IF EXISTS auction_prices_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS auction_prices_key ON auction_prices
+    (namespace, connected_realm, house, snapshot_at, item_id, pet_species, bonus_lists) NULLS NOT DISTINCT;
 CREATE INDEX IF NOT EXISTS auction_prices_item ON auction_prices (item_id, snapshot_at);
 CREATE INDEX IF NOT EXISTS auction_prices_snapshot ON auction_prices USING brin (snapshot_at);
 

@@ -18,14 +18,15 @@ def _connected_realm_id(href: str) -> int:
 
 
 def summarize(auctions: list) -> list[tuple]:
-    """(item_id, pet_species, auctions, quantity, min_price, median_price) per item, prices per unit.
+    """(item_id, pet_species, bonus_lists, auctions, quantity, min_price, median_price) per item variant,
+    prices per unit.
 
     The median is weighted by quantity, so one stack of 200 counts as 200 units.
     """
-    groups: dict[tuple[int, int], list] = defaultdict(lambda: [0, 0, []])
+    groups: dict[tuple[int, int, tuple[int, ...]], list] = defaultdict(lambda: [0, 0, []])
     for a in auctions:
         item, qty = a["item"], a.get("quantity") or 1
-        g = groups[(item["id"], item.get("pet_species_id") or 0)]
+        g = groups[(item["id"], item.get("pet_species_id") or 0, tuple(sorted(item.get("bonus_lists") or ())))]
         g[0] += 1
         g[1] += qty
         if "unit_price" in a:
@@ -33,7 +34,7 @@ def summarize(auctions: list) -> list[tuple]:
         elif a.get("buyout"):
             g[2].append((a["buyout"] // qty, qty))
     rows = []
-    for (item_id, species), (count, qty, prices) in groups.items():
+    for (item_id, species, bonus_lists), (count, qty, prices) in groups.items():
         low = median = None
         if prices:
             prices.sort()
@@ -43,7 +44,7 @@ def summarize(auctions: list) -> list[tuple]:
                 if seen >= half:
                     median = price
                     break
-        rows.append((item_id, species, count, qty, low, median))
+        rows.append((item_id, species, list(bonus_lists), count, qty, low, median))
     return rows
 
 
@@ -78,7 +79,7 @@ def _snapshot(conn, fetcher: Fetcher, token: Token, namespace: str, pages: list[
         return 0
     with conn.transaction(), conn.cursor() as cur, cur.copy(
         """COPY auction_prices (namespace, connected_realm, house, snapshot_at, item_id, pet_species,
-                                auctions, quantity, min_price, median_price) FROM STDIN""") as copy:
+                                bonus_lists, auctions, quantity, min_price, median_price) FROM STDIN""") as copy:
         for row in rows:
             copy.write_row((*key, *row))
     log.info("  %s %s: %s auctions, %s items, snapshot %s", namespace, label, f"{len(auctions):,}",
