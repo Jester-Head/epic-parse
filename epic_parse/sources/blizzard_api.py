@@ -1,4 +1,4 @@
-"""Fetch PvP, achievements, collections and stats for forum posters' characters from Blizzard's API.
+"""Fetch PvP, achievements, collections, stats and Mythic+ ratings for forum posters' characters from Blizzard's API.
 
 Blizzard's API terms allow keeping its data for at most 30 days. purge_expired() enforces that
 after every fetch and before every weekly snapshot.
@@ -82,11 +82,19 @@ def _get(fetcher: Fetcher, token: Token, path: str, kind: str, transform=None,
 
 
 HISTORY_COLUMNS = """level, last_login, item_level, achievement_points, achievements_completed, guild, active_spec,
-                     honor_level, honorable_kills, pvp, mounts, pets, toys"""
+                     honor_level, honorable_kills, pvp, mounts, pets, toys, mythic_season, mythic_rating"""
+
+
+def current_mythic_season(token: Token) -> int:
+    resp = httpx.get(f"{API}/data/wow/mythic-keystone/season/index",
+                     params={"namespace": f"dynamic-{REGION}", "locale": "en_US"},
+                     headers={"Authorization": f"Bearer {token.get()}"}, timeout=60)
+    resp.raise_for_status()
+    return resp.json()["current_season"]["id"]
 
 
 def _lookup(conn, fetcher: Fetcher, token: Token, char_id: int, realm: str, name: str,
-            milestone_ids: set[int] | None = None) -> bool:
+            milestone_ids: set[int] | None = None, mythic_season: int | None = None) -> bool:
     base = f"/profile/wow/character/{quote(realm)}/{quote(name.lower())}"
     raw_id, summary, status = _get(fetcher, token, base, "bnet_summary")
     if status in (401, 403):
@@ -100,7 +108,8 @@ def _lookup(conn, fetcher: Fetcher, token: Token, char_id: int, realm: str, name
                ON CONFLICT (character_id) DO UPDATE SET found = false, level = NULL, last_login = NULL,
                    item_level = NULL, achievement_points = NULL, achievements_completed = NULL, guild = NULL,
                    active_spec = NULL, honor_level = NULL, honorable_kills = NULL, pvp = '{}', mounts = NULL,
-                   pets = NULL, toys = NULL, fetched_at = now(), raw_page_id = EXCLUDED.raw_page_id""",
+                   pets = NULL, toys = NULL, mythic_season = NULL, mythic_rating = NULL, fetched_at = now(),
+                   raw_page_id = EXCLUDED.raw_page_id""",
             (char_id, raw_id),
         )
         # The terms require deleting a character's data once Blizzard stops returning it. That
@@ -134,26 +143,34 @@ def _lookup(conn, fetcher: Fetcher, token: Token, char_id: int, realm: str, name
         counts[what] = (c or {}).get("count")
     _get(fetcher, token, base + "/achievements/statistics", "bnet_statistics")
     _get(fetcher, token, base + "/encounters/raids", "bnet_raids")
+    rating = None
+    if mythic_season is not None:
+        _, mplus, _ = _get(fetcher, token, f"{base}/mythic-keystone-profile/season/{mythic_season}",
+                           "bnet_mythic_keystone",
+                           transform=lambda d: {"rating": (d.get("mythic_rating") or {}).get("rating")})
+        rating = (mplus or {}).get("rating")
 
     conn.execute(
         """INSERT INTO bnet_characters (character_id, found, level, last_login, item_level, achievement_points,
                                         guild, active_spec, honor_level, honorable_kills, pvp, mounts, pets, toys,
-                                        achievements_completed, fetched_at, raw_page_id)
+                                        achievements_completed, mythic_season, mythic_rating, fetched_at, raw_page_id)
            VALUES (%(id)s, true, %(level)s, to_timestamp(%(login)s / 1000.0), %(ilvl)s, %(ap)s, %(guild)s, %(spec)s,
-                   %(honor)s, %(hks)s, %(pvp)s::jsonb, %(mounts)s, %(pets)s, %(toys)s, %(ach)s, now(), %(raw)s)
+                   %(honor)s, %(hks)s, %(pvp)s::jsonb, %(mounts)s, %(pets)s, %(toys)s, %(ach)s, %(mseason)s,
+                   %(mrating)s, now(), %(raw)s)
            ON CONFLICT (character_id) DO UPDATE SET found = true, level = EXCLUDED.level,
                last_login = EXCLUDED.last_login, item_level = EXCLUDED.item_level,
                achievement_points = EXCLUDED.achievement_points, guild = EXCLUDED.guild,
                active_spec = EXCLUDED.active_spec, honor_level = EXCLUDED.honor_level,
                honorable_kills = EXCLUDED.honorable_kills, pvp = EXCLUDED.pvp, mounts = EXCLUDED.mounts,
                pets = EXCLUDED.pets, toys = EXCLUDED.toys, achievements_completed = EXCLUDED.achievements_completed,
+               mythic_season = EXCLUDED.mythic_season, mythic_rating = EXCLUDED.mythic_rating,
                fetched_at = now(), raw_page_id = EXCLUDED.raw_page_id""",
         {"id": char_id, "level": summary.get("level"), "login": summary.get("last_login_timestamp"),
          "ilvl": summary.get("equipped_item_level"), "ap": summary.get("achievement_points"),
          "guild": (summary.get("guild") or {}).get("name"), "spec": (summary.get("active_spec") or {}).get("name"),
          "honor": (pvp_summary or {}).get("honor_level"), "hks": (pvp_summary or {}).get("honorable_kills"),
          "pvp": json.dumps(pvp), "ach": len((ach or {}).get("completed", [])) if ach else None,
-         "raw": raw_id, **counts},
+         "mseason": mythic_season, "mrating": rating, "raw": raw_id, **counts},
     )
     conn.execute(
         f"""INSERT INTO bnet_character_history (character_id, fetched_at, {HISTORY_COLUMNS})
@@ -173,7 +190,7 @@ def fetch(conn, limit: int | None = None, refresh_days: int = 30, delay: float =
           retry_failed: bool = False, **_) -> None:
     """Look up forum posters' characters on the Profile API, newest posters first.
 
-    A character takes about 8 requests. 4 workers x 0.5 s keeps the rate near 8/s, under the
+    A character takes about 9 requests. 4 workers x 0.5 s keeps the rate near 8/s, under the
     36,000/hour limit (10/s on average). Characters whose lookup failed after all retries are
     skipped unless `retry_failed`.
     """
@@ -194,6 +211,8 @@ def fetch(conn, limit: int | None = None, refresh_days: int = 30, delay: float =
     token = Token()
     milestones.refresh_achievement_map(conn, token)  # also Blizzard data, so refreshed every run
     milestone_ids = milestones.milestone_ids(conn)
+    mythic_season = current_mythic_season(token)
+    log.info("Mythic+ ratings for Blizzard season %d", mythic_season)
     progress = {"done": 0, "found": 0, "errors": 0}
     lock = threading.Lock()
     auth_failed = threading.Event()
@@ -207,7 +226,7 @@ def fetch(conn, limit: int | None = None, refresh_days: int = 30, delay: float =
                         return
                     failed = False
                     try:
-                        ok = _lookup(wconn, wfetcher, token, char_id, realm, name, milestone_ids)
+                        ok = _lookup(wconn, wfetcher, token, char_id, realm, name, milestone_ids, mythic_season)
                     except AuthError:
                         auth_failed.set()
                         raise

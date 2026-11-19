@@ -378,6 +378,10 @@ CREATE TABLE IF NOT EXISTS bnet_character_history (
     toys                   int,
     PRIMARY KEY (character_id, fetched_at)
 );
+ALTER TABLE bnet_characters ADD COLUMN IF NOT EXISTS mythic_season int;           -- Blizzard's season id, e.g. 18 = Midnight Season 2
+ALTER TABLE bnet_characters ADD COLUMN IF NOT EXISTS mythic_rating numeric;       -- NULL = no rated run that season
+ALTER TABLE bnet_character_history ADD COLUMN IF NOT EXISTS mythic_season int;
+ALTER TABLE bnet_character_history ADD COLUMN IF NOT EXISTS mythic_rating numeric;
 -- Must match blizzard_api.CHARACTER_KEY.
 CREATE INDEX IF NOT EXISTS raw_pages_bnet_character ON raw_pages
     (((regexp_match(url, '/profile/wow/character/[^/?]+/[^/?]+'))[1])) WHERE kind LIKE 'bnet%';
