@@ -5,6 +5,7 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 from epic_parse import milestones, people, projection
 from epic_parse.db import connect, source_id
@@ -26,6 +27,8 @@ ALT_MIN_LEVEL = 45  # Legion's max level (110) after the Shadowlands level squis
 SINCE = "2016-07-19"  # patch 7.0.3, which added Mythic+
 # A season is re-fetched until one fetch lands this long after its end, so its final week is stored.
 FINAL_FETCH_AFTER = "14 days"
+# A response with fewer days than this share of a stored line's days is treated as cut short.
+MIN_HISTORY_SHARE = 0.9
 
 CANDIDATES_SQL = """
     SELECT realm_slug(extra->>'realm') AS realm,
@@ -133,7 +136,7 @@ def _store_curve(conn, season: str, cutoffs: dict) -> None:
                     (season, key, band["quantileMinValue"], band["quantilePopulationFraction"],
                      band.get("quantilePopulationCount")),
                 )
-        if not history:
+        if not history or _history_cut_short(conn, season, history):
             return
         # Replace, not append. A running season's newest point is the day so far, and Raider.IO later moves it.
         conn.execute("DELETE FROM mplus_cutoff_history WHERE season = %s", (season,))
@@ -143,6 +146,24 @@ def _store_curve(conn, season: str, cutoffs: dict) -> None:
                    VALUES (%s, %s, to_timestamp(%s / 1000.0), %s, %s) ON CONFLICT DO NOTHING""",
                 history,
             )
+
+
+def _history_cut_short(conn, season: str, history: list[tuple]) -> bool:
+    """Whether the response has under MIN_HISTORY_SHARE of the stored days on any stored percentile line."""
+    days: dict[float, set] = {}
+    for _, pct, x, _, _ in history:
+        days.setdefault(pct, set()).add(datetime.fromtimestamp(x / 1000, timezone.utc).date())
+    short = False
+    for pct, stored in conn.execute(
+        """SELECT percentile, count(DISTINCT (at AT TIME ZONE 'UTC')::date) FROM mplus_cutoff_history
+           WHERE season = %s GROUP BY percentile ORDER BY percentile DESC""", (season,)
+    ).fetchall():
+        got = len(days.get(float(pct), ()))
+        if got < stored * MIN_HISTORY_SHARE:
+            log.warning("Kept stored cutoff history for %s: the response has %d days on the %s%% line, %d stored",
+                        season, got, pct, stored)
+            short = True
+    return short
 
 
 # The fetch time, not now(), so re-applying old pages doesn't push back the next lookup.
