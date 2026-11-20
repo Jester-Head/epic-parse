@@ -10,7 +10,8 @@ log = logging.getLogger(__name__)
 PERCENTILES = [99.9, 99.0, 95.0, 90.0, 75.0, 60.0]
 
 EXCLUDED = {
-    "season-df-1": "Raider.IO's archive counts only ~45k players; projections from it were 18-30% off at week 4",
+    "season-df-1": "starts is 15 days before Mythic+ opened, and even counted from that day its 10-40% lines "
+                   "miss by 14-19% at week 4",
 }
 
 
@@ -61,8 +62,9 @@ def backtest(conn, weeks=(2, 4, 6, 8, 10, 12, 16)) -> list[tuple]:
             JOIN mplus_seasons s ON s.slug = lp.season
         ), proj AS (
             SELECT c.*, p.projected, p.low, p.high
+            -- The last second of day week * 7, so the projection uses that day's shares, not the next day's.
             FROM cases c, LATERAL mplus_cutoff_projection(c.season, c.percentile,
-                                                           (c.starts + c.week * 7 + 1)::timestamptz) p
+                                                           (c.starts + c.week * 7 + 1)::timestamptz - interval '1 second') p
             WHERE p.projected IS NOT NULL
         )
         SELECT percentile, week, count(*),
