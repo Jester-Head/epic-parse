@@ -236,6 +236,7 @@ ALTER TABLE mplus_cutoffs ADD COLUMN IF NOT EXISTS derived boolean NOT NULL DEFA
 
 -- false = Raider.IO has no cutoffs for the season, so it isn't requested again.
 ALTER TABLE mplus_seasons ADD COLUMN IF NOT EXISTS has_cutoffs boolean;
+ALTER TABLE mplus_seasons ADD COLUMN IF NOT EXISTS cutoffs_fetched_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS unknown_realms (
     region     text NOT NULL,

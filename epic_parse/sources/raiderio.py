@@ -24,6 +24,8 @@ LOOKUP_ELIGIBLE = ("NOT EXISTS (SELECT 1 FROM unknown_realms u WHERE u.region = 
                    " AND ch.classic IS NOT TRUE")
 ALT_MIN_LEVEL = 45  # Legion's max level (110) after the Shadowlands level squish
 SINCE = "2016-07-19"  # patch 7.0.3, which added Mythic+
+# A season is re-fetched until one fetch lands this long after its end, so its final week is stored.
+FINAL_FETCH_AFTER = "14 days"
 
 CANDIDATES_SQL = """
     SELECT realm_slug(extra->>'realm') AS realm,
@@ -65,19 +67,23 @@ def _fetch_seasons(conn, fetcher: Fetcher) -> list[str]:
                 )
     seasons = [r[0] for r in conn.execute("SELECT slug FROM mplus_seasons ORDER BY starts")]
     for slug in conn.execute(
-        "SELECT slug FROM mplus_seasons s WHERE ends > now() "
+        "SELECT slug FROM mplus_seasons s WHERE ends IS NULL OR cutoffs_fetched_at IS NULL "
+        "OR cutoffs_fetched_at < ends + %s::interval "
         "OR (has_cutoffs IS DISTINCT FROM false AND ("
         "    NOT EXISTS (SELECT 1 FROM mplus_cutoffs c WHERE c.season = s.slug AND NOT c.derived) "
-        "    OR NOT EXISTS (SELECT 1 FROM mplus_percentile_points p WHERE p.season = s.slug))) ORDER BY starts"
+        "    OR NOT EXISTS (SELECT 1 FROM mplus_percentile_points p WHERE p.season = s.slug))) ORDER BY starts",
+        (FINAL_FETCH_AFTER,),
     ).fetchall():
         raw_id, data = fetcher.get_json(f"{BASE}/mythic-plus/season-cutoffs", "cutoffs",
                                         params=_params(region=REGION, season=slug[0]))
         status = fetcher.last_status
         if status == 404:
-            conn.execute("UPDATE mplus_seasons SET has_cutoffs = false WHERE slug = %s", (slug[0],))
+            conn.execute("UPDATE mplus_seasons SET has_cutoffs = false, cutoffs_fetched_at = now() WHERE slug = %s",
+                         (slug[0],))
             continue
         if data:
-            conn.execute("UPDATE mplus_seasons SET has_cutoffs = true WHERE slug = %s", (slug[0],))
+            conn.execute("UPDATE mplus_seasons SET has_cutoffs = true, cutoffs_fetched_at = now() WHERE slug = %s",
+                         (slug[0],))
         _store_curve(conn, slug[0], (data or {}).get("cutoffs") or {})
         for key, pct in PERCENTILES.items():
             band = ((data or {}).get("cutoffs", {}).get(key) or {}).get("all") or {}
@@ -109,7 +115,10 @@ def store_derived_cutoffs(conn) -> None:
 
 
 def _store_curve(conn, season: str, cutoffs: dict) -> None:
-    """Save every (score, share of players at or above) point and the cutoff history."""
+    """Save every (score, share of players at or above) point, and replace the cutoff history with the response's."""
+    history = [(season, PERCENTILES[key], pt["x"], pt["y"], pt.get("total"))
+               for key, line in (cutoffs.get("graphData") or {}).items() if key in PERCENTILES
+               for pt in line.get("data", []) if pt.get("y")]  # y = 0 marks the empty season start
     with conn.transaction():
         for key, value in cutoffs.items():
             if not isinstance(value, dict):
@@ -124,13 +133,15 @@ def _store_curve(conn, season: str, cutoffs: dict) -> None:
                     (season, key, band["quantileMinValue"], band["quantilePopulationFraction"],
                      band.get("quantilePopulationCount")),
                 )
+        if not history:
+            return
+        # Replace, not append. A running season's newest point is the day so far, and Raider.IO later moves it.
+        conn.execute("DELETE FROM mplus_cutoff_history WHERE season = %s", (season,))
         with conn.cursor() as cur:
             cur.executemany(
                 """INSERT INTO mplus_cutoff_history (season, percentile, at, min_score, players)
                    VALUES (%s, %s, to_timestamp(%s / 1000.0), %s, %s) ON CONFLICT DO NOTHING""",
-                [(season, PERCENTILES[key], pt["x"], pt["y"], pt.get("total"))
-                 for key, line in (cutoffs.get("graphData") or {}).items() if key in PERCENTILES
-                 for pt in line.get("data", []) if pt.get("y")],  # y = 0 marks the empty season start
+                history,
             )
 
 
