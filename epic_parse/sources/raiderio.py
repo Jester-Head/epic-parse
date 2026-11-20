@@ -85,9 +85,9 @@ def _fetch_seasons(conn, fetcher: Fetcher) -> list[str]:
                          (slug[0],))
             continue
         if data:
-            conn.execute("UPDATE mplus_seasons SET has_cutoffs = true, cutoffs_fetched_at = now() WHERE slug = %s",
-                         (slug[0],))
-        _store_curve(conn, slug[0], (data or {}).get("cutoffs") or {})
+            conn.execute("UPDATE mplus_seasons SET has_cutoffs = true WHERE slug = %s", (slug[0],))
+        if _store_curve(conn, slug[0], (data or {}).get("cutoffs") or {}):
+            conn.execute("UPDATE mplus_seasons SET cutoffs_fetched_at = now() WHERE slug = %s", (slug[0],))
         for key, pct in PERCENTILES.items():
             band = ((data or {}).get("cutoffs", {}).get(key) or {}).get("all") or {}
             if band.get("quantileMinValue") is not None:
@@ -117,8 +117,11 @@ def store_derived_cutoffs(conn) -> None:
         )
 
 
-def _store_curve(conn, season: str, cutoffs: dict) -> None:
-    """Save every (score, share of players at or above) point, and replace the cutoff history with the response's."""
+def _store_curve(conn, season: str, cutoffs: dict) -> bool:
+    """Save every (score, share of players at or above) point, and replace the cutoff history with the response's.
+
+    Returns whether the history was replaced.
+    """
     history = [(season, PERCENTILES[key], pt["x"], pt["y"], pt.get("total"))
                for key, line in (cutoffs.get("graphData") or {}).items() if key in PERCENTILES
                for pt in line.get("data", []) if pt.get("y")]  # y = 0 marks the empty season start
@@ -137,7 +140,7 @@ def _store_curve(conn, season: str, cutoffs: dict) -> None:
                      band.get("quantilePopulationCount")),
                 )
         if not history or _history_cut_short(conn, season, history):
-            return
+            return False
         # Replace, not append. A running season's newest point is the day so far, and Raider.IO later moves it.
         conn.execute("DELETE FROM mplus_cutoff_history WHERE season = %s", (season,))
         with conn.cursor() as cur:
@@ -146,6 +149,7 @@ def _store_curve(conn, season: str, cutoffs: dict) -> None:
                    VALUES (%s, %s, to_timestamp(%s / 1000.0), %s, %s) ON CONFLICT DO NOTHING""",
                 history,
             )
+    return True
 
 
 def _history_cut_short(conn, season: str, history: list[tuple]) -> bool:
