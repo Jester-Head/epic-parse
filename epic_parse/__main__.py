@@ -4,14 +4,14 @@ import importlib
 import logging
 import pkgutil
 import sys
-from datetime import date
+from datetime import date, datetime, time
 from typing import LiteralString
 
 from psycopg import sql as pgsql
 
 from epic_parse import db, milestones, people, projection, wow_patches
 from epic_parse.importers import v1_archive
-from epic_parse.sources import blizzard_api, blizzard_auctions, blizzard_forums, forum_profiles, raiderio
+from epic_parse.sources import blizzard_api, blizzard_auctions, blizzard_forums, forever_ah, forum_profiles, raiderio
 
 SOURCES = {"blizzard": blizzard_forums, "bnet": blizzard_api, "profiles": forum_profiles, "raiderio": raiderio}
 
@@ -87,6 +87,13 @@ def main() -> None:
     p_ah.add_argument("--no-commodities", action="store_false", dest="commodities",
                       help="skip the region-wide commodities auction house")
 
+    p_ahb = sub.add_parser("auctions-backfill",
+                           help="fill missing Forever auction snapshots from forever-ah.com's hourly history")
+    p_ahb.add_argument("--since", metavar="YYYY-MM-DD", type=date.fromisoformat,
+                       help=f"only gaps after this date (default: {forever_ah.HISTORY_DAYS} days ago, "
+                            "as far back as its hourly history goes)")
+    p_ahb.add_argument("--dry-run", action="store_true", help="list the gaps and their item counts without fetching")
+
     sub.add_parser("people", help="rebuild people / player_seasons (one row per person) and summarize")
 
     for m in local_modules:
@@ -140,6 +147,9 @@ def main() -> None:
         elif args.command == "auctions":
             blizzard_auctions.fetch(conn, namespace=args.namespace, realms=args.realms, all_realms=args.all_realms,
                                     commodities=args.commodities)
+        elif args.command == "auctions-backfill":
+            since = datetime.combine(args.since, time()).astimezone() if args.since else None
+            forever_ah.backfill(conn, since=since, dry_run=args.dry_run)
         elif args.command == "milestones":
             milestones.backfill(conn, blizzard_api.Token())
         elif args.command == "people":

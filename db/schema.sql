@@ -552,7 +552,7 @@ CREATE TABLE IF NOT EXISTS auction_prices (
     snapshot_at     timestamptz NOT NULL,
     item_id         int NOT NULL,
     pet_species     int NOT NULL,         -- 0 = not a battle pet
-    bonus_lists     int[],                -- sorted. '{}' = none. NULL = older rows that merged every variant
+    bonus_lists     int[],                -- sorted. '{}' = none. NULL = every variant merged (rows before the split, and backfills)
     auctions        int,
     quantity        bigint,
     min_price       bigint,               -- NULL = only bids, no buyout
