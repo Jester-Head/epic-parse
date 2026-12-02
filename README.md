@@ -13,8 +13,6 @@ respond in character.
 - **In progress:** turning that data into player personas, and checking their reactions against what
   real players said about past announcements.
 
-Analysis of the data lives in [analysis-notebooks](https://github.com/Jester-Head/analysis-notebooks).
-
 ## How it works
 
 Comments come from public WoW community discussions. Game data (Mythic+ seasons, cutoffs and more) comes
