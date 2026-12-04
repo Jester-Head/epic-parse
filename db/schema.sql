@@ -245,6 +245,13 @@ CREATE TABLE IF NOT EXISTS unknown_realms (
     PRIMARY KEY (region, realm)
 );
 
+-- Filled from wow_patches.RETAIL_PATCHES on every tag-patches run.
+CREATE TABLE IF NOT EXISTS wow_patches (
+    patch     text PRIMARY KEY,
+    released  date NOT NULL,              -- US release date
+    expansion text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS season_rules (
     season          text PRIMARY KEY,
     rating_system   text,

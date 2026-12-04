@@ -62,6 +62,14 @@ CLASSIC_FLAVORS = [
 BULK_THRESHOLD = 50_000
 
 
+def sync_patches(conn) -> None:
+    """Replace the wow_patches table with RETAIL_PATCHES."""
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("DELETE FROM wow_patches")
+        cur.executemany("INSERT INTO wow_patches VALUES (%s, %s, %s)",
+                        [(p, d, EXPANSIONS[int(p.split(".")[0])]) for p, d in RETAIL_PATCHES])
+
+
 def tag_posts(conn, source: str = "blizzard_forums", overwrite: bool = False) -> int:
     """Tag posts of `source` that have no game_version yet (or all of them with overwrite).
 
@@ -70,12 +78,10 @@ def tag_posts(conn, source: str = "blizzard_forums", overwrite: bool = False) ->
     """
     src = source_id(conn, source)
     with conn.transaction():
-        conn.execute("CREATE TEMP TABLE wow_patches (patch text, released date, expansion text) ON COMMIT DROP")
+        sync_patches(conn)
         conn.execute("CREATE TEMP TABLE classic_flavors (pos int, keyword text, flavor text) ON COMMIT DROP")
         conn.execute("CREATE TEMP TABLE classic_progression (started date, flavor text) ON COMMIT DROP")
         with conn.cursor() as cur:
-            cur.executemany("INSERT INTO wow_patches VALUES (%s, %s, %s)",
-                            [(p, d, EXPANSIONS[int(p.split(".")[0])]) for p, d in RETAIL_PATCHES])
             cur.executemany("INSERT INTO classic_flavors VALUES (%s, %s, %s)",
                             [(i, k, f) for i, (k, f) in enumerate(CLASSIC_FLAVORS)])
             cur.executemany("INSERT INTO classic_progression VALUES (%s, %s)", CLASSIC_PROGRESSION)
