@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `timed` on `character_best_runs` and `character_weekly_runs`: true when the run finished within the
+  timer, derived from `clear_time_ms` and `par_time_ms`.
+- `wow_patches` table: each retail patch with its US release date and expansion, refreshed from
+  `RETAIL_PATCHES` on every `tag-patches` run, so other tools can look up the patch live on a date.
 - Milestone dates and best-run dates, to recover part of a character's history from before it was
   tracked (`python -m epic_parse milestones` backfills from stored responses):
   - `milestone_achievements`: Blizzard's season keystone achievements (Explorer, Conqueror, Master, Hero,

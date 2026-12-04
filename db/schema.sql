@@ -245,6 +245,13 @@ CREATE TABLE IF NOT EXISTS unknown_realms (
     PRIMARY KEY (region, realm)
 );
 
+-- Filled from wow_patches.RETAIL_PATCHES on every tag-patches run.
+CREATE TABLE IF NOT EXISTS wow_patches (
+    patch     text PRIMARY KEY,
+    released  date NOT NULL,              -- US release date
+    expansion text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS season_rules (
     season          text PRIMARY KEY,
     rating_system   text,
@@ -543,6 +550,10 @@ CREATE TABLE IF NOT EXISTS character_weekly_runs (
 CREATE INDEX IF NOT EXISTS character_weekly_runs_season ON character_weekly_runs (season, completed_at);
 -- Raider.IO lists at most 10 runs a week, so 10 means "10 or more". NULL = not requested.
 ALTER TABLE character_snapshots ADD COLUMN IF NOT EXISTS prev_week_runs int;
+ALTER TABLE character_best_runs ADD COLUMN IF NOT EXISTS timed boolean
+    GENERATED ALWAYS AS (clear_time_ms <= par_time_ms) STORED;
+ALTER TABLE character_weekly_runs ADD COLUMN IF NOT EXISTS timed boolean
+    GENERATED ALWAYS AS (clear_time_ms <= par_time_ms) STORED;
 
 -- One row per item variant per auction house snapshot. Prices are copper per unit.
 CREATE TABLE IF NOT EXISTS auction_prices (
