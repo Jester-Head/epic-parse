@@ -1,0 +1,31 @@
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=500"]
+      - id: detect-private-key
+
+  - repo: local
+    hooks:
+      - id: no-private-files
+        name: no private files
+        language: fail
+        entry: "Private files must not be committed:"
+        files: '^\.|\.md$|^(private|_v1|docs/blog|epic_parse/local)/|\.(env|dump|zip|ipynb|pdf)$'
+        exclude: '^(\.github/|\.gitignore$|\.pre-commit-config\.yaml$|\.env\.example$|README\.md$|CHANGELOG\.md$)'
+      - id: no-personal-paths
+        name: no local user paths
+        language: pygrep
+        entry: '[A-Za-z]:\\Users\\|/Users/[a-z]|/home/[a-z]'
+        exclude: '^\.pre-commit-config\.yaml$|^\.github/workflows/ci\.yml$'
+      - id: no-personal-emails
+        name: no personal email addresses
+        language: pygrep
+        entry: '@(gmail|outlook|hotmail|yahoo|icloud|proton(mail)?)\.(com|me)'
+        exclude: '^\.pre-commit-config\.yaml$|^\.github/workflows/ci\.yml$'

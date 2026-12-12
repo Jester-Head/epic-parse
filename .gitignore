@@ -1,0 +1,35 @@
+# Secrets / local config
+.env
+
+# Private material (its own private repo lives in private/; never published)
+/private/
+/epic_parse/local/
+/docs/blog/
+/docs/survey/
+/_v1/
+
+# Local tool folders and notes
+/.*/
+!/.github/
+/*.md
+!/README.md
+!/CHANGELOG.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Editors
+.idea/
+.vscode/
+
+# Logs, data dumps and archives
+logs/
+*.log
+*.dump
+*.zip
+*.ipynb
+*.pdf

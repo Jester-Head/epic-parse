@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+      - run: pyright epic_parse
+      - run: python -m epic_parse --help
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  private-material:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Block private files and personal details
+        run: |
+          set -e
+          bad=$(git ls-files | grep -E '^\.|\.md$|^(private|_v1|docs/blog|epic_parse/local)/|\.(env|dump|zip|ipynb|pdf)$' \
+            | grep -vxE '\.github/.*|\.gitignore|\.pre-commit-config\.yaml|\.env\.example|README\.md|CHANGELOG\.md' || true)
+          if [ -n "$bad" ]; then echo "Private files are tracked:"; echo "$bad"; exit 1; fi
+          if git grep -nIE '[A-Za-z]:\\Users\\|/Users/[a-z]|/home/[a-z]|@(gmail|outlook|hotmail|yahoo|icloud|proton(mail)?)\.(com|me)' -- . ':!.github/workflows/ci.yml' ':!.pre-commit-config.yaml'; then
+            echo "Personal path or email found (lines above)."; exit 1
+          fi
