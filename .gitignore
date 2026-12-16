@@ -1,7 +1,7 @@
 # Secrets / local config
 .env
 
-# Private material (its own private repo lives in private/; never published)
+# Private material
 /private/
 /epic_parse/local/
 /docs/blog/
