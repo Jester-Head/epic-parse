@@ -1,8 +1,9 @@
 """Tag posts with the game version, expansion and patch that were live when they were written.
 
-To add a patch, append it to RETAIL_PATCHES. A new expansion also needs EXPANSIONS.
+To add a patch, append it to RETAIL_PATCHES (or FOREVER_PATCHES for WoW Forever). A new expansion also needs EXPANSIONS.
 """
 import logging
+from datetime import datetime, timezone
 
 from epic_parse.db import bulk_mode, source_id
 
@@ -27,6 +28,12 @@ RETAIL_PATCHES = [
     ("11.2.5", "2025-10-07"), ("11.2.7", "2025-12-02"),
     ("12.0.0", "2026-01-20"), ("12.0.1", "2026-02-10"), ("12.0.5", "2026-04-21"), ("12.0.7", "2026-06-16"),
     ("12.1.0", "2026-08-11"), ("12.1.5", "2026-10-13"),
+]
+
+FOREVER_PATCHES = [
+    ("1.60.1", datetime(2026, 9, 17, 21, tzinfo=timezone.utc)),
+    (None, datetime(2026, 10, 23, 17, tzinfo=timezone.utc)),
+    ("1.60.1", datetime(2026, 11, 4, 23, tzinfo=timezone.utc)),
 ]
 
 EXPANSIONS = {
@@ -72,10 +79,12 @@ def tag_posts(conn, source: str = "blizzard_forums", overwrite: bool = False) ->
         sync_patches(conn)
         conn.execute("CREATE TEMP TABLE classic_flavors (pos int, keyword text, flavor text) ON COMMIT DROP")
         conn.execute("CREATE TEMP TABLE classic_progression (started date, flavor text) ON COMMIT DROP")
+        conn.execute("CREATE TEMP TABLE forever_patches (patch text, starts timestamptz) ON COMMIT DROP")
         with conn.cursor() as cur:
             cur.executemany("INSERT INTO classic_flavors VALUES (%s, %s, %s)",
                             [(i, k, f) for i, (k, f) in enumerate(CLASSIC_FLAVORS)])
             cur.executemany("INSERT INTO classic_progression VALUES (%s, %s)", CLASSIC_PROGRESSION)
+            cur.executemany("INSERT INTO forever_patches VALUES (%s, %s)", FOREVER_PATCHES)
         todo = conn.execute(
             "SELECT count(*) FROM posts WHERE source_id = %s AND created_at IS NOT NULL"
             + ("" if overwrite else " AND NOT extra ? 'game_version'"),
@@ -114,13 +123,18 @@ def tag_posts(conn, source: str = "blizzard_forums", overwrite: bool = False) ->
                                 'Classic')
                             END
                         END,
-                    'patch', CASE WHEN v.game_version = 'retail' THEN r.patch END))
+                    'patch', CASE v.game_version WHEN 'retail' THEN r.patch WHEN 'forever' THEN f.patch END))
                 FROM versioned v
                 LEFT JOIN LATERAL (
                     SELECT patch, expansion FROM wow_patches
                     WHERE released <= (v.created_at AT TIME ZONE 'UTC')::date
                     ORDER BY released DESC LIMIT 1
                 ) r ON true
+                LEFT JOIN LATERAL (
+                    SELECT patch FROM forever_patches
+                    WHERE starts <= v.created_at
+                    ORDER BY starts DESC LIMIT 1
+                ) f ON true
                 WHERE p.id = v.id
                 """,
                 {"src": src, "overwrite": overwrite, "progression": PROGRESSION_FORUM},
