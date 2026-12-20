@@ -73,6 +73,8 @@ def main() -> None:
     p_tag = sub.add_parser("tag-patches", help="tag forum posts with game version, expansion and patch")
     p_tag.add_argument("--overwrite", action="store_true",
                        help="re-tag every post, not just untagged ones (e.g. after editing wow_patches.py)")
+    p_tag.add_argument("--source", choices=["blizzard_forums", "reddit"], default="blizzard_forums",
+                       help="which source to tag (default: blizzard_forums)")
 
     p_snap = sub.add_parser("snapshot", help="weekly Raider.IO snapshot (score, item level) of tracked characters")
     p_snap.add_argument("--limit", type=int, help="max characters this run")
@@ -112,7 +114,7 @@ def main() -> None:
         elif args.command == "snapshot":
             raiderio.snapshot(conn, limit=args.limit)
         elif args.command == "tag-patches":
-            wow_patches.tag_posts(conn, overwrite=args.overwrite)
+            wow_patches.tag_posts(conn, source=args.source, overwrite=args.overwrite)
         elif args.command == "milestones":
             milestones.backfill(conn, blizzard_api.Token())
         elif args.command == "people":
